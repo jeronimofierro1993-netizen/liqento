@@ -29,7 +29,7 @@ export function PoolScoreCard({ pool }: { pool: Pool }) {
     <View style={appStyles.card}>
       <View style={appStyles.row}>
         <View style={{ flex: 1 }}>
-          <Text style={appStyles.eyebrow}>Where your money goes</Text>
+          <Text style={appStyles.eyebrow}>Reference market</Text>
           <Text style={appStyles.title}>
             {pool.name} on {dexName(pool.dex)}
           </Text>
@@ -40,6 +40,7 @@ export function PoolScoreCard({ pool }: { pool: Pool }) {
         </View>
       </View>
 
+      <Text style={appStyles.label}>Jupiter may use a different route. Buying a token does not earn pool fees.</Text>
       <Text style={[appStyles.eyebrow, { marginTop: 8 }]}>Why this pool</Text>
       {pool.factors.map((factor) => (
         <View key={factor.id} style={appStyles.stack}>

@@ -16,16 +16,16 @@ const MIN_LIQUIDITY_USD = 250_000;
 export const CATEGORIES = {
   "digital-dollar": {
     title: "Digital Dollar",
-    summary: "Earn fees on stablecoin pairs. Low price exposure.",
+    summary: "Swap SOL for USDC in your wallet.",
     risks: ["Stablecoin depeg", "Smart contract", "Liquidity", "Issuer and protocol"],
     // USDT, not USDC: USDC's top pools are all volatile pairs.
     seedToken: MINTS.USDT,
     match: (p) => STABLES.has(p.baseMint) && STABLES.has(p.quoteMint),
   },
   "crypto-income": {
-    title: "Crypto Income",
-    summary: "Earn fees providing liquidity with crypto exposure.",
-    risks: ["Price volatility", "Impermanent loss", "Loss of value", "Smart contract"],
+    title: "Buy SOL",
+    summary: "Swap USDC for SOL in your wallet.",
+    risks: ["Price volatility", "Loss of value", "Smart contract"],
     seedToken: MINTS.SOL,
     match: (p) => p.baseMint === MINTS.SOL && STABLES.has(p.quoteMint) ||
                   p.quoteMint === MINTS.SOL && STABLES.has(p.baseMint),

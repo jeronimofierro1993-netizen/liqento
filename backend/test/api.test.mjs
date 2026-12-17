@@ -73,6 +73,8 @@ test("crypto-income only offers deep SOL/stable pools on allowed DEXes", async (
   respond = () => ok({ data: SOL_POOLS });
   const { status, body } = await get("/strategies/crypto-income");
   assert.equal(status, 200);
+  assert.match(body.strategy.summary, /Swap USDC for SOL/);
+  assert.ok(!body.strategy.risks.includes("Impermanent loss"));
   const addresses = body.strategy.pools.map((p) => p.address);
   assert.deepEqual(addresses, ["PoolOrca1111111111111111111111111111111111", "PoolRay11111111111111111111111111111111111"]);
   assert.equal(body.attribution.source, "CoinGecko");
@@ -97,6 +99,7 @@ test("digital-dollar only offers stable/stable pools", async () => {
     rawPool({ address: "PoolSolUsdc1111111111111111111111111111111", name: "SOL / USDC", dex: "orca", base: SOL, quote: USDC, liquidity: 8_000_000, volume: 20_000_000, fee: "0.04" }),
   ] });
   const { body } = await get("/strategies/digital-dollar");
+  assert.match(body.strategy.summary, /Swap SOL for USDC/);
   assert.deepEqual(body.strategy.pools.map((p) => p.name), ["USDC / USDT"]);
 });
 

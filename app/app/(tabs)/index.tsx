@@ -19,6 +19,15 @@ export default function InvestHomeScreen() {
         <Heading title="Invest" note="What would you like to hold?" />
         <Strategy id="digital-dollar" title="Digital dollars" detail="Buy digital dollars with SOL" />
         <Strategy id="crypto-income" title="Crypto" detail="Buy SOL with digital dollars" />
+        <Link asChild href="/liquidity">
+          <Pressable accessibilityRole="link" android_ripple={{ color: c.cardRaised }} style={ui.panel}>
+            <View style={a.row}>
+              <Text style={ui.section}>Preview liquidity</Text>
+              <Text style={{ color: c.primary, fontSize: 22 }}>→</Text>
+            </View>
+            <Text style={ui.note}>See how a SOL / USDC position on Orca changes as SOL moves. No deposit needed.</Text>
+          </Pressable>
+        </Link>
         <View style={a.row}>
           <Text style={ui.section}>Tokenized stocks</Text>
           <Link href="/markets" style={ui.link}>
