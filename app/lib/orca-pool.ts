@@ -3,10 +3,11 @@ import type { Token } from './tokens'
 
 // Orca mainnet, SOL (A) / USDC (B), fee tier index 4. The swap ranking does not select this market.
 export const SOL_USDC_WHIRLPOOL = 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE'
-export const ORCA_POOL_URL = 'https://www.orca.so/pools/' + SOL_USDC_WHIRLPOOL
+export const SOL_VAULT = 'EUuUbDcafPrmVTD5M6qoJAoyyNbihBhugADAxRMn5he9'
+export const USDC_VAULT = '2WLWEuKDgkDUccTpbwYp1GToYktiSB1cXvreHUwiSUVP'
 export const ORCA_PORTFOLIO_URL = 'https://www.orca.so/portfolio'
 const CONFIG = '2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ'
-const PROGRAM = 'whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc'
+export const PROGRAM = 'whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc'
 const DISCRIMINATOR = [63, 149, 209, 12, 225, 128, 99, 9]
 
 // Whirlpool account layout, including the 8-byte discriminator:
@@ -51,7 +52,9 @@ export async function readWhirlpool(
     !DISCRIMINATOR.every((byte, i) => data[i] === byte) ||
     mint(OFFSET.config) !== CONFIG ||
     mint(OFFSET.mintA) !== tokenA.mint ||
-    mint(OFFSET.mintB) !== tokenB.mint
+    mint(OFFSET.mintB) !== tokenB.mint ||
+    mint(133) !== SOL_VAULT ||
+    mint(213) !== USDC_VAULT
   ) {
     throw new Error('Unexpected Orca pool layout or token pair')
   }
@@ -60,7 +63,8 @@ export async function readWhirlpool(
   const tickSpacing = view.getUint16(OFFSET.spacing, true)
   const feeRate = view.getUint16(OFFSET.fee, true)
   const tick = view.getInt32(OFFSET.tick, true)
-  const rawPrice = (Number(u128(view, OFFSET.sqrtPrice)) / 2 ** 64) ** 2
+  const sqrtPriceX64 = u128(view, OFFSET.sqrtPrice).toString()
+  const rawPrice = (Number(sqrtPriceX64) / 2 ** 64) ** 2
   // At a tick boundary the active tick can be the one immediately to its left.
   const impliedTick = Math.log(rawPrice) / Math.log(1.0001)
   if (
@@ -77,7 +81,16 @@ export async function readWhirlpool(
     throw new Error('No usable price for this pool')
   }
   const scale = 10 ** (tokenA.decimals - tokenB.decimals)
-  return { price: rawPrice * scale, tickSpacing, scale, tick, feeRate, slot: context.slot, ts: Date.now() }
+  return {
+    price: rawPrice * scale,
+    sqrtPriceX64,
+    tickSpacing,
+    scale,
+    tick,
+    feeRate,
+    slot: context.slot,
+    ts: Date.now(),
+  }
 }
 
 // Standard (unbundled) position mints can use either SPL Token program.

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useMobileWallet } from '@wallet-ui/react-native-web3js'
-import { Stack, useFocusEffect } from 'expo-router'
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { useState, useEffect, useCallback } from 'react'
 import {
   ActivityIndicator,
@@ -22,7 +22,6 @@ import {
   selectedRange,
   previewBudget,
   previewLiquidity,
-  planCurrent,
   planDeposit,
   recentRead,
   POOL_REFRESH_MS,
@@ -31,15 +30,9 @@ import {
   type PriceBand,
   type RangeChoice,
 } from '@/lib/liquidity'
-import {
-  readWhirlpool,
-  SOL_USDC_WHIRLPOOL,
-  ORCA_POOL_URL,
-  ORCA_PORTFOLIO_URL,
-  readPositions,
-  positionEstimate,
-} from '@/lib/orca-pool'
-import { useDepositQuote } from '@/lib/use-deposit-quote'
+import { readWhirlpool, SOL_USDC_WHIRLPOOL, ORCA_PORTFOLIO_URL, readPositions, positionEstimate } from '@/lib/orca-pool'
+import { NativeDeposit } from '@/features/liquidity/native-deposit'
+import { incomingPlan } from '@/lib/deposit-link'
 import { formatAmount, SOL, USDC } from '@/lib/tokens'
 
 const moves = [-30, -10, 0, 10, 40]
@@ -60,18 +53,27 @@ export default function LiquidityScreen() {
     return () => listener.remove()
   }, [])
   const onScreen = active && focused
-  const [choice, setChoice] = useState<RangeChoice>('standard')
-  const [floor, setFloor] = useState('')
-  const [ceiling, setCeiling] = useState('')
+  const query = useLocalSearchParams()
+  const request = incomingPlan(query)
+  const [choice, setChoice] = useState<RangeChoice>(request ? 'custom' : 'standard')
+  const [floor, setFloor] = useState(request ? String(1000 * 1.0001 ** request.lower) : '')
+  const [ceiling, setCeiling] = useState(request ? String(1000 * 1.0001 ** request.upper) : '')
+  const [imported, setImported] = useState(!!request)
   const [review, setReview] = useState<DepositPlan | null>(null)
-  useEffect(() => {
-    if (!review) return
-    const remaining = review.market.ts + POOL_MAX_AGE_MS - Date.now()
-    const timer = setTimeout(() => setReview(null), Math.max(0, remaining))
-    return () => clearTimeout(timer)
-  }, [review])
   const { isAdvanced } = useAppMode()
-  const [amount, setAmount] = useState('100')
+  const [amount, setAmount] = useState(request?.amount ?? '100')
+  const importedAmount = request?.amount,
+    importedLo = request?.lower,
+    importedHi = request?.upper
+  useEffect(() => {
+    if (!importedAmount || importedLo == null || importedHi == null) return
+    setChoice('custom')
+    setAmount(importedAmount)
+    setFloor((1000 * 1.0001 ** importedLo).toFixed(6))
+    setCeiling((1000 * 1.0001 ** importedHi).toFixed(6))
+    setImported(true)
+    setReview(null)
+  }, [importedAmount, importedLo, importedHi])
   const [move, setMove] = useState(-10)
   const pool = useQuery({
     queryKey: ['orca-preview', SOL_USDC_WHIRLPOOL],
@@ -92,11 +94,13 @@ export default function LiquidityScreen() {
     recentRead(pool.data.ts, POOL_MAX_AGE_MS)
       ? pool.data
       : undefined
-  const desired = market && selectedRange(market.price, choice, floor, ceiling)
+  const desired =
+    market &&
+    (imported && request && choice === 'custom'
+      ? { lower: 1000 * 1.0001 ** request.lower * (1 + 1e-12), upper: 1000 * 1.0001 ** request.upper * (1 - 1e-12) }
+      : selectedRange(market.price, choice, floor, ceiling))
   const range = market && desired && alignedRange(market, desired)
   const plan = market && desired && planDeposit(market, amount, desired)
-  const validReview = review && planCurrent(review, market)
-  const quote = useDepositQuote(validReview ? review.swapUnits : undefined)
   const owner = account?.address.toString()
   const [watch, setWatch] = useState<string | null>(null)
   const positions = useQuery({
@@ -147,161 +151,118 @@ export default function LiquidityScreen() {
                 : 'Price expired. Refresh to set a new range.'}
           </Text>
         )}
-        <Text style={a.eyebrow}>Try an amount</Text>
-        <View style={[a.row, styles.input]}>
-          <TextInput
-            accessibilityLabel="Amount in USDC"
-            keyboardType="decimal-pad"
-            value={amount}
-            onChangeText={(value) => {
-              setAmount(value)
-              setReview(null)
-            }}
-            selectTextOnFocus
-            style={styles.amount}
-          />
-          <Text style={ui.number}>USDC</Text>
-        </View>
-        {budget === null && (
-          <Text style={a.textDanger}>
-            Enter at least 1 USDC. Use up to 9 digits and 6 decimal places, without thousands separators.
-          </Text>
-        )}
-        <Text style={a.eyebrow}>Price range</Text>
-        <View style={styles.choices}>
-          {(
-            [
-              ['standard', '–20 / +25%'],
-              ['narrow', '±5%'],
-              ['custom', 'Custom'],
-            ] as const
-          ).map(([type, label]) => (
-            <Pressable
-              key={type}
-              accessibilityRole="button"
-              accessibilityState={{ selected: choice === type }}
-              style={[styles.choice, choice === type && { backgroundColor: c.primary }]}
-              onPress={() => {
-                setChoice(type)
-                setReview(null)
-              }}
-            >
-              <Text style={[ui.number, choice === type && { color: c.onPrimary }]}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        {choice === 'custom' && (
-          <View style={styles.choices}>
-            <TextInput
-              accessibilityLabel="Minimum USDC per SOL"
-              placeholder="Min price"
-              placeholderTextColor={c.muted}
-              keyboardType="decimal-pad"
-              style={[styles.input, styles.amount, a.text]}
-              value={floor}
-              onChangeText={(v) => {
-                setFloor(v)
-                setReview(null)
-              }}
-            />
-            <TextInput
-              accessibilityLabel="Maximum USDC per SOL"
-              placeholder="Max price"
-              placeholderTextColor={c.muted}
-              keyboardType="decimal-pad"
-              style={[styles.input, styles.amount, a.text]}
-              value={ceiling}
-              onChangeText={(v) => {
-                setCeiling(v)
-                setReview(null)
-              }}
-            />
-          </View>
-        )}
-        {market && !range && (
-          <Text style={a.textDanger}>Use positive bounds around the current price, up to six decimals.</Text>
-        )}
-        {market && budget && range && !plan && (
-          <Text style={a.textDanger}>Adjust the amount or range to fund both sides.</Text>
-        )}
-        {plan && !review && (
+        {review ? (
+          <NativeDeposit review={review} market={market} close={() => setReview(null)} />
+        ) : (
           <>
-            <Text style={ui.note}>
-              Range · {formatAmount(plan.bounds.lower, 6)} – {formatAmount(plan.bounds.upper, 6)} USDC per SOL
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              style={styles.action}
-              disabled={pool.isFetching}
-              onPress={() => setReview(plan)}
-            >
-              <Text style={styles.actionText}>Prepare deposit</Text>
-            </Pressable>
-            <Text style={a.label}>
-              Jupiter quotes the conversion. You review and approve the actual deposit on Orca.
-            </Text>
+            {imported && (
+              <Text style={ui.note}>
+                Plan from a link. Check the amount and range before you continue. Prices are read again here.
+              </Text>
+            )}
+            {!request && Object.keys(query).length > 0 && (
+              <Text style={a.textDanger}>Invalid deposit link. Enter a new amount and range.</Text>
+            )}
+            <Text style={a.eyebrow}>Try an amount</Text>
+            <View style={[a.row, styles.input]}>
+              <TextInput
+                accessibilityLabel="Amount in USDC"
+                keyboardType="decimal-pad"
+                value={amount}
+                onChangeText={(value) => {
+                  setAmount(value)
+                  setReview(null)
+                }}
+                selectTextOnFocus
+                style={styles.amount}
+              />
+              <Text style={ui.number}>USDC</Text>
+            </View>
+            {budget === null && (
+              <Text style={a.textDanger}>
+                Enter at least 1 USDC. Use up to 9 digits and 6 decimal places, without thousands separators.
+              </Text>
+            )}
+            <Text style={a.eyebrow}>Price range</Text>
+            <View style={styles.choices}>
+              {(
+                [
+                  ['standard', '–20 / +25%'],
+                  ['narrow', '±5%'],
+                  ['custom', 'Custom'],
+                ] as const
+              ).map(([type, label]) => (
+                <Pressable
+                  key={type}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: choice === type }}
+                  style={[styles.choice, choice === type && { backgroundColor: c.primary }]}
+                  onPress={() => {
+                    setImported(false)
+                    setChoice(type)
+                    setReview(null)
+                  }}
+                >
+                  <Text style={[ui.number, choice === type && { color: c.onPrimary }]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {choice === 'custom' && (
+              <View style={styles.choices}>
+                <TextInput
+                  accessibilityLabel="Minimum USDC per SOL"
+                  placeholder="Min price"
+                  placeholderTextColor={c.muted}
+                  keyboardType="decimal-pad"
+                  style={[styles.input, styles.amount, a.text]}
+                  value={floor}
+                  onChangeText={(v) => {
+                    setImported(false)
+                    setFloor(v)
+                    setReview(null)
+                  }}
+                />
+                <TextInput
+                  accessibilityLabel="Maximum USDC per SOL"
+                  placeholder="Max price"
+                  placeholderTextColor={c.muted}
+                  keyboardType="decimal-pad"
+                  style={[styles.input, styles.amount, a.text]}
+                  value={ceiling}
+                  onChangeText={(v) => {
+                    setImported(false)
+                    setCeiling(v)
+                    setReview(null)
+                  }}
+                />
+              </View>
+            )}
+            {market && !range && (
+              <Text style={a.textDanger}>Use positive bounds around the current price, up to six decimals.</Text>
+            )}
+            {market && budget && range && !plan && (
+              <Text style={a.textDanger}>Adjust the amount or range to fund both sides.</Text>
+            )}
+            {plan && !review && (
+              <>
+                <Text style={ui.note}>
+                  Range · {formatAmount(plan.bounds.lower, 6)} – {formatAmount(plan.bounds.upper, 6)} USDC per SOL
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.action}
+                  disabled={pool.isFetching}
+                  onPress={() => setReview(plan)}
+                >
+                  <Text style={styles.actionText}>Prepare deposit</Text>
+                </Pressable>
+                <Text style={a.label}>Simulate first. Approve only in your wallet.</Text>
+              </>
+            )}
           </>
         )}
-        {review &&
-          (validReview ? (
-            <>
-              <Text style={ui.section}>Review deposit · valid for 60s from pool read</Text>
-              <Text style={ui.note}>
-                Copy the range in USDC per SOL. Enable Autoswap and enter the whole amount in the USDC field only.
-              </Text>
-              <Text selectable style={a.value}>
-                Min {review.bounds.lower.toFixed(6)} · Max {review.bounds.upper.toFixed(6)}
-              </Text>
-              <Text selectable style={a.value}>
-                Total {review.budget} USDC
-              </Text>
-              <Text style={ui.note}>
-                Approximately {money(review.swapUsdc)} converts to SOL and {money(review.keepUsdc)} stays in USDC.
-              </Text>
-              {quote.isFetching ? (
-                <Text style={a.label}>Checking Jupiter…</Text>
-              ) : quote.data && !quote.isStale && !quote.isError ? (
-                <Text style={a.label}>
-                  Jupiter reference · {formatAmount(quote.data.sol, 8)} SOL. Orca will requote.
-                </Text>
-              ) : (
-                <Pressable onPress={() => void quote.refetch()}>
-                  <Text style={ui.link}>Refresh Jupiter reference</Text>
-                </Pressable>
-              )}
-              <Text style={ui.note}>
-                Verify the range, route and costs at www.orca.so. Keep SOL for network and account costs. Cancel if you
-                see a security warning.
-              </Text>
-              <Pressable
-                accessibilityRole="link"
-                style={styles.action}
-                onPress={() => {
-                  if (planCurrent(review, market)) open(ORCA_POOL_URL)
-                  else {
-                    setReview(null)
-                    void pool.refetch()
-                  }
-                }}
-              >
-                <Text style={styles.actionText}>Continue to Orca</Text>
-              </Pressable>
-              <Pressable onPress={() => setReview(null)}>
-                <Text style={ui.link}>Back to estimate</Text>
-              </Pressable>
-            </>
-          ) : (
-            <Pressable
-              onPress={() => {
-                setReview(null)
-                void pool.refetch()
-              }}
-            >
-              <Text style={ui.link}>Plan unavailable · Refresh</Text>
-            </Pressable>
-          ))}
       </View>
-      {market && range && budget !== null && (
+      {!review && market && range && budget !== null && (
         <Scenario range={range} market={market} budget={budget} move={move} onMove={setMove} />
       )}
       {owner && (

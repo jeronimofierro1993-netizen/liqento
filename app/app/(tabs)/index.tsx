@@ -25,7 +25,7 @@ export default function InvestHomeScreen() {
               <Text style={ui.section}>Liquidity on Orca</Text>
               <Text style={{ color: c.primary, fontSize: 22 }}>→</Text>
             </View>
-            <Text style={ui.note}>Choose a SOL / USDC range and review a deposit before opening Orca.</Text>
+            <Text style={ui.note}>Choose a SOL / USDC range and simulate a deposit in LIQENTO.</Text>
           </Pressable>
         </Link>
         <View style={a.row}>

@@ -4,7 +4,7 @@ import { getQuote } from './jupiter-quote'
 import { QUOTE_MAX_AGE_MS, referenceOutput } from './liquidity'
 import { SOL, USDC } from './tokens'
 
-// An optional comparison with Jupiter. All amounts, slippage and execution are reviewed again on Orca.
+// An optional comparison with Jupiter. The transaction uses its own Whirlpool route and limits.
 export function useDepositQuote(amount: string | undefined) {
   return useQuery({
     queryKey: ['orca-reference', amount],

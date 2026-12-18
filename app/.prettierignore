@@ -11,3 +11,5 @@ agent
 
 # Machine-generated market snapshots
 /public/*.json
+
+/dist-wallet

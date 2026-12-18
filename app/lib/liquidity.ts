@@ -46,7 +46,7 @@ export function pilotRange(market: Market) {
   return range
 }
 
-export type PlanMarket = Market & { slot: number; feeRate: number; ts: number }
+export type PlanMarket = Market & { slot: number; feeRate: number; ts: number; tick: number; sqrtPriceX64: string }
 export type RangeChoice = 'standard' | 'narrow' | 'custom'
 export function selectedRange(price: number, choice: RangeChoice, floor: string, ceiling: string) {
   if (choice === 'custom') return { lower: rangeInput(floor), upper: rangeInput(ceiling) }
@@ -71,13 +71,15 @@ export function planDeposit(market: PlanMarket, input: string, desired: PriceBan
     return null
   const { initial } = previewLiquidity(budget, market.price, bounds, market.price)
   // All six USDC decimal places fit safely within the accepted input range.
-  const total = Math.round(budget * 1_000_000)
+  const [whole, fraction = ''] = input.trim().replace(',', '.').split('.')
+  const total = Number(BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, '0')))
   const swap = Math.round(initial.sol * market.price * 1_000_000)
   if (!Number.isSafeInteger(swap) || swap < 1 || swap >= total || initial.sol < 1e-9) return null
   return {
     market,
     bounds,
     budget,
+    budgetUnits: String(total),
     swapUnits: String(swap),
     swapUsdc: swap / 1e6,
     keepUsdc: (total - swap) / 1e6,

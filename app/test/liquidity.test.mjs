@@ -17,7 +17,6 @@ import {
 import {
   readWhirlpool,
   SOL_USDC_WHIRLPOOL,
-  ORCA_POOL_URL,
   positionAddress,
   decodePosition,
   readPositions,
@@ -92,7 +91,7 @@ test('rejects missing, executable, foreign, truncated or mismatched accounts', a
     await assert.rejects(read(value), /pool not found/)
   }
   await assert.rejects(read({ ...account(), data: account().data.subarray(1) }), /layout or token pair/)
-  for (const offset of [0, 8, 101, 181]) {
+  for (const offset of [0, 8, 101, 133, 181, 213]) {
     const value = account()
     value.data[offset] ^= 1
     await assert.rejects(read(value), /layout or token pair/)
@@ -158,9 +157,8 @@ test('the preview accepts decimal input and rejects ambiguous or unusable amount
   assert.throws(() => previewLiquidity(100, 100, { lower: 80, upper: 80 }, 100), /Invalid/)
 })
 
-test('a plan conserves the USDC budget at base-unit precision, aligns the ticks and pins the URL', async () => {
+test('a plan conserves the USDC budget at base-unit precision, aligns the ticks', async () => {
   const market = await read(account())
-  assert.equal(ORCA_POOL_URL, 'https://www.orca.so/pools/' + SOL_USDC_WHIRLPOOL)
   for (const choice of ['standard', 'narrow', 'custom']) {
     const desired = selectedRange(market.price, choice, '49,7', '80.234')
     const plan = planDeposit(market, '1000,123456', desired)

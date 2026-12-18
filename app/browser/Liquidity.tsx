@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { depositCaps } from '../lib/orca-deposit'
 import { DepositReview } from './DepositReview'
 import { useOrca } from './use-orca'
 import {
@@ -33,7 +34,7 @@ export function PoolLink() {
       </div>
       <div className="promo-text">
         <div className="eyebrow">ORCA · SOL / USDC</div>
-        <h2>Liquidez en Orca</h2>
+        <h2>Liquidez en LIQENTO</h2>
         <p>Simulá un rango y prepará tu depósito en USDC.</p>
         <a href="#liquidez" className="secondary">
           Ver el pool
@@ -77,6 +78,14 @@ export function Liquidity({
           : null
         : market && alignedRange(market, desired)
       : null
+  const prepared = market && desired && planDeposit(market, amount, desired)
+  const caps = (() => {
+    try {
+      return prepared ? depositCaps(prepared) : null
+    } catch {
+      return null
+    }
+  })()
   const at = (price ?? 0) * (1 + move / 100)
   const sim = bounds && budget && price ? previewLiquidity(budget, price, bounds, at) : undefined
   const saveKey = [price, budget, bounds?.lower, bounds?.upper, move, manual].join(':')
@@ -251,10 +260,10 @@ export function Liquidity({
               </div>
               <div className="row space">
                 <span>Conversión estimada a SOL</span>
-                <b>{format(sim.initial.sol * price, 2)} USDC</b>
+                <b>{format(caps ? Number(caps.swap) / 1e6 : sim.initial.sol * price, 2)} USDC</b>
               </div>
               <div className="row space">
-                <span>Composición inicial</span>
+                <span>Composición teórica</span>
                 <b>
                   {format(sim.initial.sol, 6)} SOL + {format(sim.initial.usdc)} USDC
                 </b>
@@ -263,12 +272,12 @@ export function Liquidity({
             {!manual &&
               market &&
               desired &&
-              (planDeposit(market, amount, desired) ? (
+              (caps ? (
                 <div className="review-cta">
                   <button className="primary" disabled={pool.isFetching} onClick={prepare}>
                     Preparar depósito
                   </button>
-                  <small>Consultamos a Jupiter por la parte a convertir. El depósito se confirma en Orca.</small>
+                  <small>Verificá el monto y el rango acá mismo. No se mueven fondos.</small>
                 </div>
               ) : (
                 <small className="warning">No se puede estimar la conversión con este monto y rango.</small>

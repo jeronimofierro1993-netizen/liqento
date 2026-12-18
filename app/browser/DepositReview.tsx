@@ -1,64 +1,203 @@
-import { useState, useEffect } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { PublicKey } from '@solana/web3.js'
+import encodeQR from 'qr'
+import { planLink } from '../lib/deposit-link'
 import { POOL_MAX_AGE_MS, planCurrent, type DepositPlan, type PlanMarket } from '../lib/liquidity'
-import { ORCA_POOL_URL, SOL_USDC_WHIRLPOOL } from '../lib/orca-pool'
+import { depositCaps, simulateDeposit, DepositError, type CheckedDeposit } from '../lib/orca-deposit'
+import { SOL_USDC_WHIRLPOOL } from '../lib/orca-pool'
 import { useDepositQuote } from '../lib/use-deposit-quote'
+import { useQuery } from '@tanstack/react-query'
 import { balances, format, short, sol, usdc } from './data'
+import { publicAddress, simulationConnection, rpcHost } from './read-only'
 import { Coin, Icon, Modal } from './ui'
+import { Approval } from './approval'
 
-function CopyValue({ label, value }: { label: string; value: number }) {
-  const [state, setState] = useState<'idle' | 'ok' | 'manual'>('idle')
-  // Orca expects an ungrouped decimal, even when our Spanish display uses commas.
-  const plain = String(Number(value.toFixed(6)))
+const errors = {
+  wallet:
+    'Usá la dirección pública de una billetera de Solana con saldo. Una dirección de pool o de contrato no sirve.',
+  funds: 'La cuenta asociada no tiene suficientes USDC para ese monto.',
+  arrays: 'Este rango requiere crear cuentas adicionales. Probá otro rango.',
+  expired: 'El precio cambió o venció. Actualizá el cálculo.',
+  simulation: 'Solana no pudo simular la apertura. Revisá que tengas SOL para la red y las cuentas nuevas.',
+  range: 'El rango es demasiado ajustado para esta operación.',
+  network: 'La red no coincide con Solana Mainnet.',
+  sol: 'No se pudieron verificar los costos en SOL.',
+  size: 'La operación no entra en una sola transacción.',
+  integrity: 'La simulación no coincide con el depósito solicitado.',
+}
+
+function SendToMobile({ plan }: { plan: DepositPlan }) {
+  const [show, setShow] = useState(false)
+  const link = planLink(plan)
   return (
-    <button
-      type="button"
-      className="deposit-copy"
-      aria-label={'Copiar ' + label + ' ' + plain}
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(plain)
-          setState('ok')
-        } catch {
-          setState('manual')
-        }
-      }}
-    >
-      <span>{label}</span>
-      <b>
-        {plain} <Icon name={state === 'ok' ? 'check' : 'copy'} size={15} />
-      </b>
-      {state !== 'idle' && <small role="status">{state === 'ok' ? 'Copiado' : 'Seleccioná y copiá el valor'}</small>}
-    </button>
+    <details className="deposit-mobile" onToggle={(e) => setShow(e.currentTarget.open)}>
+      <summary>Continuar en LIQENTO para Android</summary>
+      {show && (
+        <div>
+          <p>
+            Requiere la versión de prueba de LIQENTO con depósitos integrados. El QR lleva el monto y el rango. En tu
+            teléfono vas a revisar un precio nuevo antes de decidir.
+          </p>
+          <img
+            alt="QR con el monto y el rango para LIQENTO"
+            width={184}
+            height={184}
+            src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(encodeQR(link, 'svg', { border: 4 }))}
+          />
+          <a className="link" href={link}>
+            Abrir en este teléfono
+          </a>
+        </div>
+      )}
+    </details>
   )
 }
 
-function CheckFunds({ address, budget }: { address: string; budget: number }) {
-  const check = useQuery({
+function CheckDeposit({
+  plan,
+  address,
+  checked,
+  update,
+}: {
+  plan: DepositPlan
+  address?: string
+  checked: CheckedDeposit | null
+  update: (result: CheckedDeposit | null) => void
+}) {
+  const [input, setInput] = useState(address ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [controller, setController] = useState<AbortController | null>(null)
+  useEffect(() => () => controller?.abort(), [controller])
+  const funds = useQuery({
     queryKey: ['balances', address],
-    queryFn: ({ signal }) => balances(address, signal),
+    queryFn: ({ signal }) => balances(address!, signal),
+    enabled: !!address && input === address,
     staleTime: 0,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
   })
-  if (check.isFetching) return <small>Consultando saldos de {short(address)}…</small>
-  if (check.isError || !check.data)
-    return <small className="warning">No pudimos verificar los saldos. Revisalos en Orca.</small>
-  const available = check.data.USDC ?? 0
-  const native = check.data.SOL ?? 0
-  return (
-    <div className="fund-check">
+  function edit(text: string) {
+    setError('')
+    const value = text.trim()
+    if (!/^[1-9A-HJ-NP-Za-km-z]{0,44}$/.test(value)) {
+      setInput('')
+      setError('Pegá solo la dirección pública completa de Solana.')
+    } else setInput(value)
+  }
+  async function check() {
+    const key = publicAddress(input)
+    if (!key) {
+      setError(errors.wallet)
+      return
+    }
+    if (busy) return
+    const attempt = new AbortController()
+    setController(attempt)
+    setBusy(true)
+    setError('')
+    try {
+      const result = await simulateDeposit(simulationConnection(attempt.signal), plan, new PublicKey(key))
+      if (!attempt.signal.aborted) update(result)
+    } catch (e) {
+      if (!attempt.signal.aborted)
+        setError(
+          e instanceof DepositError
+            ? errors[e.code]
+            : 'No pudimos verificar la operación en Solana. Reintentá en unos segundos.',
+        )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return checked ? (
+    <>
+      <section className="fund-check" role="status">
+        <b className="up">Simulación completada</b>
+        <small>{short(checked.owner)} · No se enviaron fondos.</small>
+        <div className="row space">
+          <span>Uso estimado</span>
+          <b>{format(Number(checked.spent) / 1e6, 6)} USDC</b>
+        </div>
+        <div className="row space">
+          <span>Comisión de red</span>
+          <b>{format(checked.feeLamports / 1e9, 9)} SOL</b>
+        </div>
+        <div className="row space">
+          <span>Creación de cuentas</span>
+          <b>{format(checked.accountRent / 1e9, 9)} SOL</b>
+        </div>
+        <small>
+          Puede hacer falta SOL adicional para una cuenta temporal. Aunque falle el depósito, la red puede cobrar la
+          comisión.
+        </small>
+      </section>
+      <button
+        className="link"
+        onClick={() => {
+          update(null)
+          setError('')
+        }}
+      >
+        Volver a comprobar
+      </button>
+    </>
+  ) : (
+    <form
+      className="deposit-check watch"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void check()
+      }}
+    >
+      <label className="field">
+        Dirección pública de Solana
+        <input
+          aria-invalid={!!error}
+          value={input}
+          onChange={(e) => edit(e.target.value)}
+          onDrop={(e) => e.preventDefault()}
+          onPaste={(e) => {
+            e.preventDefault()
+            const key = publicAddress(e.clipboardData.getData('text/plain'))
+            if (key) edit(key)
+            else {
+              setInput('')
+              setError(errors.wallet)
+            }
+          }}
+          autoComplete="off"
+          spellCheck={false}
+          autoCapitalize="none"
+          disabled={busy}
+          placeholder="Solo tu dirección pública"
+        />
+      </label>
       <small>
-        {short(address)} · {format(available, 6)} USDC en la cuenta asociada y {format(native, 6)} SOL
+        El nodo {rpcHost} recibe la dirección y simula la operación sin firma. Nunca ingreses claves ni frases de
+        recuperación.
       </small>
-      {available < budget && (
-        <small className="warning">
-          Faltan {format(budget - available, 6)} USDC en esa cuenta para cubrir el monto.
+      {address && input === address && funds.data && (
+        <small>
+          Disponible en la cuenta asociada · {format(funds.data.USDC ?? 0, 6)} USDC · {format(funds.data.SOL ?? 0, 8)}{' '}
+          SOL
         </small>
       )}
-      {native === 0 && <small className="warning">Esta dirección no tiene SOL para los costos de red.</small>}
-    </div>
+      {address && input === address && funds.data && (funds.data.USDC ?? 0) < plan.budget && (
+        <small className="warning">
+          Faltan {format(plan.budget - (funds.data.USDC ?? 0), 6)} USDC para cubrir el monto.
+        </small>
+      )}
+      {error && (
+        <small className="warning" role="alert">
+          {error}
+        </small>
+      )}
+      <button className="primary" disabled={busy || !input}>
+        {busy ? 'Comprobando en Solana…' : 'Simular con mi dirección'}
+      </button>
+    </form>
   )
 }
 
@@ -74,100 +213,109 @@ export function DepositReview({
   address?: string
 }) {
   const [expired, setExpired] = useState(false)
+  const [checked, setChecked] = useState<CheckedDeposit | null>(null)
+  const [locked, setLocked] = useState(false)
+  const [inspect, setInspect] = useState(!!address)
   useEffect(() => {
-    const remaining = plan.market.ts + POOL_MAX_AGE_MS - Date.now()
-    const timer = setTimeout(() => setExpired(true), Math.max(0, remaining))
+    const timer = setTimeout(() => setExpired(true), Math.max(0, plan.market.ts + POOL_MAX_AGE_MS - Date.now()))
     return () => clearTimeout(timer)
   }, [plan.market.ts])
-  const valid = !expired && planCurrent(plan, latest)
-  const quote = useDepositQuote(valid ? plan.swapUnits : undefined)
-  const reference = !quote.isStale && !quote.isError && !quote.isFetching ? quote.data : undefined
+  const current = !expired && planCurrent(plan, latest)
+  const caps = (() => {
+    try {
+      return depositCaps(plan)
+    } catch {
+      return null
+    }
+  })()
+  const quote = useDepositQuote(current && caps ? caps.swap.toString() : undefined)
+  const ref = !quote.isStale && !quote.isError && !quote.isFetching ? quote.data : undefined
+  const part = caps ? (Number(caps.swap) / Number(caps.total)) * 100 : 0
   return (
-    <Modal title="Revisar depósito" close={close}>
-      <div className="deposit-summary">
-        <div className="pair">
-          <Coin asset={sol} size={29} />
-          <Coin asset={usdc} size={29} />
-        </div>
-        <b>SOL / USDC</b>
-        <span>Orca · 0,04 %</span>
-      </div>
-      {valid ? (
+    <Modal
+      title="Revisar depósito"
+      close={() => {
+        if (!locked) close()
+      }}
+    >
+      {current && caps && !locked ? (
         <>
-          <div className="deposit-steps">
-            <b>1. Copiá los valores para Orca</b>
-            <div className="deposit-values">
-              <CopyValue label="Precio mínimo" value={plan.bounds.lower} />
-              <CopyValue label="Precio máximo" value={plan.bounds.upper} />
-              <CopyValue label="Monto total en USDC" value={plan.budget} />
+          <div className="deposit-summary">
+            <div className="pair">
+              <Coin asset={sol} size={28} />
+              <Coin asset={usdc} size={28} />
             </div>
-            <small>
-              El enlace abre el pool. Ingresá cada valor en Orca. El precio se expresa en USDC por SOL. La lectura vale
-              60 s desde la consulta.
-            </small>
+            <b>SOL / USDC</b>
+            <span>Orca · 0,04 %</span>
           </div>
-          <div className="deposit-steps">
-            <b>2. Activá Autoswap en Orca</b>
-            <p>
-              Usá solo el campo USDC. Del total, se convertirían unos {format(plan.swapUsdc, 6)} USDC a SOL y quedarían{' '}
-              {format(plan.keepUsdc, 6)} USDC.
-            </p>
-            <div className="reference-line" aria-live="polite">
-              {quote.isFetching ? (
-                'Consultando a Jupiter…'
-              ) : reference ? (
-                <>
-                  Jupiter estima {format(reference.sol, 8)} SOL por esa conversión. Mínimo de referencia{' '}
-                  {format(reference.minimumSol, 8)} SOL con 0,5 % de tolerancia. Orca vuelve a cotizar.
-                </>
-              ) : (
-                <>
-                  {quote.isError ? 'Jupiter no respondió con una referencia válida.' : 'Referencia de Jupiter vencida.'}{' '}
-                  <button className="link" onClick={() => void quote.refetch()}>
-                    Volver a cotizar
-                  </button>
-                </>
-              )}
+          <section className="deposit-budget">
+            <small>Monto máximo</small>
+            <strong>{format(plan.budget, 6)} USDC</strong>
+            <div className="bar" aria-hidden="true">
+              <i style={{ width: part + '%' }} />
             </div>
-            {address && <CheckFunds address={address} budget={plan.budget} />}
-          </div>
-          <div className="deposit-steps">
-            <b>3. Revisá antes de firmar</b>
+            <div className="row space">
+              <span>Se convierten a SOL</span>
+              <b className="lime">{format(Number(caps.swap) / 1e6, 6)} USDC</b>
+            </div>
+            <div className="row space">
+              <span>Disponibles para el pool</span>
+              <b className="cyan">{format(Number(caps.maxB) / 1e6, 6)} USDC</b>
+            </div>
+            <div className="row space">
+              <span>Rango por SOL</span>
+              <b>
+                {format(plan.bounds.lower, 5)} – {format(plan.bounds.upper, 5)} USDC
+              </b>
+            </div>
+          </section>
+          <p className="deposit-caption">
+            El cambio y la apertura se preparan juntos. Si sobra SOL o USDC, queda en tu billetera.
+          </p>
+          <details className="deposit-tech">
+            <summary>Precio, límites y riesgos</summary>
             <p>
-              Verificá en www.orca.so el par, el rango, la conversión y los costos. Reservá SOL para la red y la
-              apertura. Si aparece una alerta, cancelá.
+              Por la conversión exigimos al menos {format(Number(caps.minSol) / 1e9, 9)} SOL. El margen del 0,5 % frente
+              al precio del pool incluye la comisión y el impacto del cambio.
             </p>
-            <details>
-              <summary>Dirección del pool en Solana</summary>
-              <code>{SOL_USDC_WHIRLPOOL}</code>
-            </details>
-          </div>
-          <a
-            href={ORCA_POOL_URL}
-            className="primary"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(event) => {
-              if (!planCurrent(plan, latest)) {
-                event.preventDefault()
-                setExpired(true)
-              }
-            }}
-          >
-            Continuar en Orca
-          </a>
+            <p>
+              {quote.isFetching
+                ? 'Consultando referencia…'
+                : ref
+                  ? 'Jupiter estima ' +
+                    format(ref.sol, 8) +
+                    ' SOL como comparación. El cambio se realiza en el pool de Orca.'
+                  : 'Sin referencia vigente de Jupiter. La operación se calcula con el precio del pool.'}
+            </p>
+            <p>
+              La posición puede perder valor. Fuera del rango deja de generar comisiones. Necesitás SOL para abrir las
+              cuentas y pagar la red, que puede cobrar incluso si falla el intento.
+            </p>
+            <code>{SOL_USDC_WHIRLPOOL}</code>
+          </details>
+          {!inspect ? (
+            <button className="primary" onClick={() => setInspect(true)}>
+              <Icon name="shield" size={18} />
+              Comprobar en Solana
+            </button>
+          ) : (
+            <CheckDeposit plan={plan} address={address} checked={checked} update={setChecked} />
+          )}
         </>
       ) : (
-        <>
-          <p className="warning" role="alert">
-            El precio venció, cambió de rango o dejó de estar disponible. Volvé a revisar los importes con una lectura
-            nueva.
-          </p>
-          <button className="primary" onClick={close}>
-            Volver al pool
-          </button>
-        </>
+        !locked && (
+          <>
+            <p className="warning" role="alert">
+              {caps ? 'El precio venció o cambió de rango. Actualizá la lectura antes de continuar.' : errors.range}
+            </p>
+            <button className="primary" onClick={close}>
+              Volver al cálculo
+            </button>
+          </>
+        )
       )}
+      <Approval checked={current ? checked : null} locked={locked} lock={setLocked} close={close} />
+      {current && caps && !locked && <SendToMobile plan={plan} />}
     </Modal>
   )
 }
