@@ -23,7 +23,7 @@
       "package": "com.liqento.app"
     },
     "web": {
-      "output": "static",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [

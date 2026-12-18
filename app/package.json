@@ -4,7 +4,7 @@
     "android": "expo run:android",
     "android:build": "expo prebuild -p android",
     "build": "tsc --noEmit && npm run android:build",
-    "ci": "tsc --noEmit && npm run test:liquidity && npm run lint:check && npm run format:check && npm run android:build",
+    "ci": "tsc --noEmit && npm run test:liquidity && npm run test:web && npm run lint:check && npm run format:check && npm run android:build",
     "dev": "expo start",
     "doctor": "npx -y expo-doctor@latest",
     "format": "prettier --write .",
@@ -14,7 +14,9 @@
     "lint:check": "expo lint",
     "start": "expo start",
     "test:liquidity": "node --experimental-strip-types --test test/liquidity.test.mjs",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "build:web": "expo export --platform web --max-workers 2",
+    "test:web": "node --experimental-strip-types --test test/browser.test.mjs"
   },
   "displayName": "LIQENTO",
   "description": "Onchain finance, without the complexity.",
