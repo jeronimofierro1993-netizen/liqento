@@ -22,10 +22,10 @@ export default function InvestHomeScreen() {
         <Link asChild href="/liquidity">
           <Pressable accessibilityRole="link" android_ripple={{ color: c.cardRaised }} style={ui.panel}>
             <View style={a.row}>
-              <Text style={ui.section}>Preview liquidity</Text>
+              <Text style={ui.section}>Liquidity on Orca</Text>
               <Text style={{ color: c.primary, fontSize: 22 }}>→</Text>
             </View>
-            <Text style={ui.note}>See how a SOL / USDC position on Orca changes as SOL moves. No deposit needed.</Text>
+            <Text style={ui.note}>Choose a SOL / USDC range and review a deposit before opening Orca.</Text>
           </Pressable>
         </Link>
         <View style={a.row}>

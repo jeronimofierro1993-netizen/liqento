@@ -20,9 +20,12 @@ export async function jupiter<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-export function getQuote({ amount, inputMint, outputMint }: { amount: string; inputMint: string; outputMint: string }) {
+export function getQuote(
+  { amount, inputMint, outputMint }: { amount: string; inputMint: string; outputMint: string },
+  init?: Pick<RequestInit, 'signal' | 'cache' | 'credentials' | 'redirect' | 'referrerPolicy'>,
+) {
   const params = new URLSearchParams({ amount, inputMint, outputMint, slippageBps: String(AppConfig.slippageBps) })
-  return jupiter<JupiterQuote>(`/quote?${params}`)
+  return jupiter<JupiterQuote>(`/quote?${params}`, init)
 }
 
 export function routeLabel(quote: JupiterQuote) {

@@ -1,6 +1,13 @@
-// Reference calculations only. A real deposit also needs an executable quote, token rounding and slippage limits.
-type Range = { lower: number; upper: number }
+export type PriceBand = { lower: number; upper: number }
 type Market = { price: number; scale: number; tickSpacing: number }
+
+export const POOL_REFRESH_MS = 30_000
+export const POOL_MAX_AGE_MS = 60_000
+export const QUOTE_MAX_AGE_MS = 30_000
+
+export function recentRead(timestamp: number, lifetime: number, now = Date.now()) {
+  return timestamp > 0 && now >= timestamp && now - timestamp < lifetime
+}
 
 export function previewBudget(text: string) {
   const value = text.trim().replace(',', '.')
@@ -8,16 +15,132 @@ export function previewBudget(text: string) {
   return Number(value)
 }
 
-/** Round the illustrative -20%/+25% band outwards to usable ticks, in base units. */
-export function pilotRange({ price, scale, tickSpacing }: Market) {
-  const tick = (p: number) => Math.log(p / scale) / Math.log(1.0001) / tickSpacing
-  const lowerTick = Math.floor(tick(price * 0.8)) * tickSpacing
-  const upperTick = Math.ceil(tick(price * 1.25)) * tickSpacing
-  return { lower: scale * 1.0001 ** lowerTick, upper: scale * 1.0001 ** upperTick }
+export function rangeInput(text: string) {
+  const value = text.trim().replace(',', '.')
+  return /^\d{1,7}(\.\d{1,6})?$/.test(value) && Number(value) > 0 ? Number(value) : NaN
+}
+
+// Round outwards so a valid range never shrinks. Custom inputs are USDC per SOL.
+export function alignedRange(market: Market, desired: PriceBand) {
+  const { price, scale, tickSpacing } = market
+  if (
+    ![price, scale, desired.lower, desired.upper].every((n) => Number.isFinite(n) && n > 0) ||
+    !Number.isInteger(tickSpacing) ||
+    tickSpacing < 1 ||
+    desired.lower >= price ||
+    desired.upper <= price
+  )
+    return null
+  const steps = (p: number) => Math.log(p / scale) / Math.log(1.0001) / tickSpacing
+  const tickLower = Math.floor(steps(desired.lower)) * tickSpacing
+  const tickUpper = Math.ceil(steps(desired.upper)) * tickSpacing
+  if (tickLower < -443636 || tickUpper > 443636) return null
+  const lower = scale * 1.0001 ** tickLower
+  const upper = scale * 1.0001 ** tickUpper
+  return lower > 0 && lower < price && price < upper ? { lower, upper, tickLower, tickUpper } : null
+}
+
+export function pilotRange(market: Market) {
+  const range = alignedRange(market, { lower: market.price * 0.8, upper: market.price * 1.25 })
+  if (!range) throw Error('Invalid pilot range')
+  return range
+}
+
+export type PlanMarket = Market & { slot: number; feeRate: number; ts: number }
+export type RangeChoice = 'standard' | 'narrow' | 'custom'
+export function selectedRange(price: number, choice: RangeChoice, floor: string, ceiling: string) {
+  if (choice === 'custom') return { lower: rangeInput(floor), upper: rangeInput(ceiling) }
+  if (choice === 'narrow') return { lower: price * 0.95, upper: price * 1.05 }
+  return { lower: price * 0.8, upper: price * 1.25 }
+}
+
+// Information for review, never an instruction to spend. The quote is for the swap component only.
+export function planDeposit(market: PlanMarket, input: string, desired: PriceBand, now = Date.now()) {
+  const budget = previewBudget(input)
+  const bounds = alignedRange(market, desired)
+  if (
+    !budget ||
+    !bounds ||
+    !recentRead(market.ts, POOL_MAX_AGE_MS, now) ||
+    !Number.isSafeInteger(market.slot) ||
+    market.slot <= 0 ||
+    market.tickSpacing !== 4 ||
+    market.scale !== 1000 ||
+    market.feeRate !== 400
+  )
+    return null
+  const { initial } = previewLiquidity(budget, market.price, bounds, market.price)
+  // All six USDC decimal places fit safely within the accepted input range.
+  const total = Math.round(budget * 1_000_000)
+  const swap = Math.round(initial.sol * market.price * 1_000_000)
+  if (!Number.isSafeInteger(swap) || swap < 1 || swap >= total || initial.sol < 1e-9) return null
+  return {
+    market,
+    bounds,
+    budget,
+    swapUnits: String(swap),
+    swapUsdc: swap / 1e6,
+    keepUsdc: (total - swap) / 1e6,
+    targetSol: initial.sol,
+  }
+}
+export type DepositPlan = NonNullable<ReturnType<typeof planDeposit>>
+
+export function planCurrent(plan: DepositPlan, latest: PlanMarket | undefined, now = Date.now()) {
+  return (
+    !!latest &&
+    recentRead(plan.market.ts, POOL_MAX_AGE_MS, now) &&
+    recentRead(latest.ts, POOL_MAX_AGE_MS, now) &&
+    latest.slot >= plan.market.slot &&
+    latest.feeRate === plan.market.feeRate &&
+    latest.scale === plan.market.scale &&
+    latest.tickSpacing === plan.market.tickSpacing &&
+    latest.price > plan.bounds.lower &&
+    latest.price < plan.bounds.upper
+  )
+}
+
+type SwapReference = {
+  inputMint: string
+  outputMint: string
+  inAmount: string
+  outAmount: string
+  otherAmountThreshold: string
+  slippageBps: number
+  swapMode?: string
+  routePlan: unknown[]
+}
+export function referenceOutput(
+  quote: SwapReference,
+  expected: {
+    inputMint: string
+    outputMint: string
+    amount: string
+    slippageBps: number
+  },
+) {
+  const units = (s: unknown): s is string =>
+    typeof s === 'string' && /^[1-9]\d{0,19}$/.test(s) && BigInt(s) <= 18446744073709551615n
+  if (
+    !quote ||
+    quote.swapMode !== 'ExactIn' ||
+    quote.inputMint !== expected.inputMint ||
+    quote.outputMint !== expected.outputMint ||
+    quote.inAmount !== expected.amount ||
+    quote.slippageBps !== expected.slippageBps ||
+    !Array.isArray(quote.routePlan) ||
+    !quote.routePlan.length ||
+    !units(quote.outAmount) ||
+    !units(quote.otherAmountThreshold) ||
+    BigInt(quote.otherAmountThreshold) > BigInt(quote.outAmount) ||
+    BigInt(quote.otherAmountThreshold) < (BigInt(quote.outAmount) * BigInt(10000 - expected.slippageBps)) / 10000n
+  )
+    throw Error('Inconsistent USDC/SOL quote')
+  return { sol: Number(quote.outAmount) / 1e9, minimumSol: Number(quote.otherAmountThreshold) / 1e9 }
 }
 
 /** SOL/USDC at a new price for the same liquidity and bounds, excluding fees, rewards and costs. */
-export function previewLiquidity(budget: number, entry: number, range: Range, price: number) {
+export function previewLiquidity(budget: number, entry: number, range: PriceBand, price: number) {
   const { lower, upper } = range
   if (![budget, entry, lower, upper, price].every((n) => Number.isFinite(n) && n > 0) || lower >= upper) {
     throw new Error('Invalid liquidity preview')

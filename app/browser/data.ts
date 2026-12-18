@@ -102,9 +102,8 @@ export function referenceHistory(asset: Asset, days: number): Point[] {
   return values.map((n, i) => [asset.ts - (values.length - i) * 3600000, n])
 }
 
-export async function whirlpool() {
-  const market = await readWhirlpool(readOnlyConnection(), SOL_USDC_WHIRLPOOL, SOL, USDC)
-  return { ...market, ts: Date.now() }
+export function whirlpool({ signal }: { signal?: AbortSignal } = {}) {
+  return readWhirlpool(readOnlyConnection(signal), SOL_USDC_WHIRLPOOL, SOL, USDC)
 }
 
 const associated = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')

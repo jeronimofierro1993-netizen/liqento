@@ -1390,3 +1390,170 @@ input[type='range'] {
     transition: none !important;
   }
 }
+
+/* SOL / USDC review */
+.pool-heading {
+  flex-wrap: wrap;
+}
+.pool-heading .muted {
+  margin-left: auto;
+  font-size: 0.91rem;
+}
+.live-price small {
+  margin-top: 4px;
+}
+.live-price i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--up);
+  margin-right: 7px;
+}
+.band-control,
+.review-cta,
+.deposit-steps,
+.position-check {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.band-control > span {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+.band-control .segments button {
+  padding-inline: 6px;
+}
+.band-inputs,
+.deposit-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.setup .band-inputs input {
+  font-size: 1rem;
+  padding-inline: 11px;
+}
+.review-cta small {
+  text-align: center;
+  font-size: 0.875rem;
+}
+.deposit-summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.deposit-summary > span {
+  color: var(--muted);
+  margin-left: auto;
+  font-size: 0.91rem;
+}
+.deposit-steps p,
+.reference-line,
+.deposit-steps small,
+.fund-check small {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.deposit-steps p {
+  color: #c1c6cc;
+}
+.deposit-steps summary {
+  font-size: 0.875rem;
+  cursor: pointer;
+  color: var(--muted);
+}
+.deposit-steps code {
+  font-size: 0.82rem;
+}
+.deposit-copy {
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  background: var(--raised);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+.deposit-copy:last-child {
+  grid-column: 1 / -1;
+}
+.deposit-copy span {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.deposit-copy b {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.deposit-copy svg {
+  color: var(--lime);
+}
+.deposit-copy:hover {
+  background: #292d35;
+}
+.deposit-copy small {
+  color: var(--up);
+}
+.reference-line {
+  padding: 11px 13px;
+  background: #42cce60c;
+  border-left: 2px solid var(--cyan);
+  color: #c8d6dd;
+}
+.reference-line .link {
+  color: var(--cyan);
+}
+.fund-check {
+  display: grid;
+  gap: 5px;
+}
+@media (max-width: 430px) {
+  .pool-heading .muted {
+    margin-left: 0;
+    font-size: 0.83rem;
+  }
+  .band-control .segments {
+    flex-wrap: wrap;
+  }
+  .band-control .segments button {
+    min-height: 35px;
+  }
+  .band-inputs {
+    gap: 7px;
+  }
+  .band-inputs .field {
+    font-size: 0.82rem;
+  }
+  .deposit-copy {
+    padding: 9px;
+  }
+  .deposit-copy b {
+    font-size: 0.9rem;
+  }
+}
+.position-check {
+  border-top: 1px solid var(--line);
+  padding-top: 21px;
+  gap: 14px;
+}
+.position-check .detail-group {
+  gap: 8px;
+}
+.position-check .link {
+  font-size: 0.875rem;
+}
+.position-check summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.position-check .watch {
+  margin-top: 14px;
+}

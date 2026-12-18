@@ -1,7 +1,10 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Asset, balances, date, format, money, short, sol, usdc } from './data'
-import { publicAddress, rpcHost } from './read-only'
+import { publicAddress, rpcHost, readOnlyConnection } from './read-only'
+import { useOrca } from './use-orca'
+import { ORCA_PORTFOLIO_URL, positionEstimate, verifiedPositions } from '../lib/orca-pool'
+import type { PlanMarket } from '../lib/liquidity'
 import { Coin, Icon, Modal } from './ui'
 import type { SavedRange } from './rules'
 
@@ -147,9 +150,8 @@ export function Portfolio({
   const amounts = demo ? example : (holdings.data ?? {})
   const list = assets.filter((a) => amounts[a.symbol] > 0)
   const total = list.reduce((sum, a) => sum + amounts[a.symbol] * a.price, 0)
-  const current = assets.find((a) => a.id === sol.id)!
-  const dollar = assets.find((a) => a.id === usdc.id)!
-  const mark = current.price / dollar.price
+  const { market } = useOrca(saved.length > 0 || !!address)
+  const mark = market?.price
   return (
     <div className="grid portfolio">
       <article className="panel holdings">
@@ -211,6 +213,7 @@ export function Portfolio({
                 Ver actividad en Solscan
               </a>
             )}
+            {address && <PoolPositions key={address} address={address} market={market} />}
           </>
         )}
       </article>
@@ -246,10 +249,14 @@ export function Portfolio({
               {date(s.ts)} · {s.manual ? 'Manual' : 'Orca'} · {s.move ?? -10} % · Rango {format(s.lower, 3)} –{' '}
               {format(s.upper, 3)}
             </small>
-            <small className={mark >= s.lower && mark < s.upper ? 'up' : 'warning'}>
-              Guardian · {mark >= s.lower && mark < s.upper ? 'En rango' : 'Fuera del rango'} a {format(mark)} USDC
-              según CoinGecko
-            </small>
+            {mark ? (
+              <small className={mark >= s.lower && mark < s.upper ? 'up' : 'warning'}>
+                Guardian · {mark >= s.lower && mark < s.upper ? 'En rango' : 'Fuera del rango'} a {format(mark, 4)} USDC
+                según Orca
+              </small>
+            ) : (
+              <small>Guardian · Esperando precio de Orca</small>
+            )}
             <button className="link" onClick={() => reopen(s)}>
               Volver a simular
             </button>
@@ -257,5 +264,190 @@ export function Portfolio({
         ))}
       </article>
     </div>
+  )
+}
+
+function PoolPositions({ address, market }: { address: string; market?: PlanMarket & { tick: number } }) {
+  const [source, setSource] = useState<string | null>(null)
+  const [keyInput, setKeyInput] = useState('')
+  const [invalidKey, setInvalidKey] = useState(false)
+  function editKey(text: string) {
+    const value = text.trim()
+    const invalid = !/^[1-9A-HJ-NP-Za-km-z]{0,44}$/.test(value)
+    setKeyInput(invalid ? '' : value)
+    setInvalidKey(invalid)
+  }
+  if (source !== null)
+    return <PositionResults address={address} market={market} source={source} stop={() => setSource(null)} />
+  return (
+    <section className="position-check">
+      <h2>Posiciones en Orca</h2>
+      <small>
+        Buscá posiciones individuales de SOL / USDC al 0,04 %. Al buscar, Jupiter recibe tu dirección pública y
+        verificamos las posiciones en {rpcHost}. Se actualizan cada minuto en esta pantalla.
+      </small>
+      <button className="secondary" onClick={() => setSource('')}>
+        Buscar posiciones
+      </button>
+      <details>
+        <summary>Consultar una posición por su dirección</summary>
+        <form
+          className="watch"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const key = publicAddress(keyInput)
+            if (key) {
+              setSource(key)
+              setKeyInput('')
+            } else {
+              setInvalidKey(true)
+              setKeyInput('')
+            }
+          }}
+        >
+          <label className="field">
+            Dirección de la posición o del NFT
+            <input
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-invalid={invalidKey}
+              onPaste={(e) => {
+                e.preventDefault()
+                const key = publicAddress(e.clipboardData.getData('text/plain'))
+                setInvalidKey(!key)
+                setKeyInput(key ?? '')
+              }}
+              onDrop={(e) => e.preventDefault()}
+              onChange={(e) => editKey(e.target.value)}
+              value={keyInput}
+            />
+          </label>
+          <small>
+            Usá solo una dirección pública. Nunca pegues claves ni frases de recuperación. Esta consulta usa {rpcHost} y
+            busca el NFT en las cuentas asociadas de tu billetera, sin enviar tu dirección a Jupiter.
+          </small>
+          {invalidKey && (
+            <small className="warning" role="alert">
+              Revisá la dirección pública de la posición o del NFT.
+            </small>
+          )}
+          <button className="secondary" disabled={!keyInput}>
+            Verificar posición
+          </button>
+        </form>
+      </details>
+      <a className="link" href={ORCA_PORTFOLIO_URL} rel="noopener noreferrer" target="_blank">
+        Ver cartera en Orca
+      </a>
+    </section>
+  )
+}
+
+function PositionResults({
+  address,
+  market,
+  source,
+  stop,
+}: {
+  address: string
+  market?: PlanMarket & { tick: number }
+  source: string
+  stop: () => void
+}) {
+  const lookup = useQuery({
+    queryKey: ['orca-positions', address, source],
+    queryFn: ({ signal }) => verifiedPositions(readOnlyConnection(signal), address, source, signal),
+    retry: false,
+    gcTime: 0,
+    staleTime: 90_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  })
+  const active = lookup.data?.positions.filter((p) => p.liquidity > 0n)
+  return (
+    <section className="position-check">
+      <div className="row space wrap">
+        <h2>Posiciones en Orca</h2>
+        <button
+          className="iconbtn"
+          disabled={lookup.isFetching}
+          aria-label="Actualizar posiciones"
+          onClick={() => void lookup.refetch()}
+        >
+          <Icon name="refresh" />
+        </button>
+      </div>
+      <small>
+        {source ? 'Consulta individual · ' + short(source) : 'Búsqueda por dirección de billetera'} · Cada minuto
+      </small>
+      {lookup.isPending && !lookup.isPaused ? (
+        <small role="status">Buscando posiciones en Solana…</small>
+      ) : lookup.isError || lookup.isPaused || lookup.isStale ? (
+        <small className="warning" role="alert">
+          No se pudo completar la búsqueda. Reintentá o detené el seguimiento y consultá la posición en Orca.
+        </small>
+      ) : (
+        <>
+          {!active?.length && (
+            <small>
+              {source
+                ? 'No se verificó una posición activa de este pool en las cuentas asociadas a esa billetera.'
+                : 'Sin posiciones activas entre las cuentas revisadas. Si falta alguna, detené el seguimiento y buscala por su dirección.'}
+            </small>
+          )}
+          {active?.map((p) => {
+            const v = market && positionEstimate(p, market)
+            return (
+              <div key={p.address} className="detail-group">
+                <div className="row space">
+                  <b>SOL / USDC · 0,04 %</b>
+                  <a
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="link"
+                    href={'https://solscan.io/account/' + p.address}
+                  >
+                    {short(p.address)}
+                  </a>
+                </div>
+                {v ? (
+                  <>
+                    <div className="row space">
+                      <b>{format(v.value)} USDC</b>
+                      <strong className={v.inRange ? 'up' : 'warning'}>
+                        {v.inRange ? 'En rango' : 'Fuera de rango'}
+                      </strong>
+                    </div>
+                    <small>
+                      {format(v.sol, 8)} SOL + {format(v.usdc, 6)} USDC
+                    </small>
+                    <small>
+                      Rango de {format(v.lower, 6)} a {format(v.upper, 6)} USDC por SOL
+                    </small>
+                  </>
+                ) : (
+                  <small>Esperando precio vigente de Orca</small>
+                )}
+              </div>
+            )
+          })}
+          {lookup.data?.partial && (
+            <small className="warning">Resultado parcial. Revisamos los primeros 30 activos candidatos.</small>
+          )}
+          {!!active?.length && (
+            <small>Capital estimado por separado. No incluye comisiones pendientes ni incentivos.</small>
+          )}
+        </>
+      )}
+      <div className="row space wrap">
+        <a className="link" href={ORCA_PORTFOLIO_URL} rel="noopener noreferrer" target="_blank">
+          Ver cartera en Orca
+        </a>
+        <button className="link" onClick={stop}>
+          Detener seguimiento
+        </button>
+      </div>
+    </section>
   )
 }

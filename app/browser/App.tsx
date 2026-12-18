@@ -128,16 +128,22 @@ function Desktop() {
             {page.label}
             <em>.</em>
           </h1>
-          <button
-            className="refresh"
-            disabled={feeds.isFetching}
-            onClick={() => void feeds.refetch()}
-            aria-label={'Actualizar mercados. ' + liveText}
-            title="Actualizar mercados"
-          >
-            <span>{liveText}</span>
-            <Icon name="refresh" size={16} />
-          </button>
+          {page.id === 'liquidez' ? (
+            <a className="link" href="#cartera">
+              Mis simulaciones
+            </a>
+          ) : (
+            <button
+              className="refresh"
+              disabled={feeds.isFetching}
+              onClick={() => void feeds.refetch()}
+              aria-label={'Actualizar mercados. ' + liveText}
+              title="Actualizar mercados"
+            >
+              <span>{liveText}</span>
+              <Icon name="refresh" size={16} />
+            </button>
+          )}
         </div>
         {(favError || rangeError) && (
           <p className="warning">El navegador bloqueó el guardado. Los cambios solo durarán en esta pestaña.</p>
@@ -238,7 +244,13 @@ function Desktop() {
             )}
           </article>
         )}
-        {page.id === 'liquidez' && <Liquidity initial={selectedRange} save={(r) => setRanges([r, ...ranges])} />}
+        {page.id === 'liquidez' && (
+          <Liquidity
+            address={view?.kind === 'address' ? view.address : undefined}
+            initial={selectedRange}
+            save={(r) => setRanges([r, ...ranges])}
+          />
+        )}
         {page.id === 'cartera' && (
           <Portfolio
             view={view}

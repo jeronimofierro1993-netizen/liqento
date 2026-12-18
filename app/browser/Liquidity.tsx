@@ -1,8 +1,17 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { pilotRange, previewBudget, previewLiquidity } from '../lib/liquidity'
+import { DepositReview } from './DepositReview'
+import { useOrca } from './use-orca'
+import {
+  alignedRange,
+  planDeposit,
+  previewBudget,
+  previewLiquidity,
+  selectedRange,
+  type RangeChoice,
+  type DepositPlan,
+} from '../lib/liquidity'
 import { SOL_USDC_WHIRLPOOL } from '../lib/orca-pool'
-import { format, percent, sol, usdc, time, whirlpool } from './data'
+import { format, percent, sol, usdc } from './data'
 import { Coin, Icon } from './ui'
 
 import { scenarioPrice, type SavedRange } from './rules'
@@ -24,55 +33,79 @@ export function PoolLink() {
       </div>
       <div className="promo-text">
         <div className="eyebrow">ORCA · SOL / USDC</div>
-        <h2>Simulá tu liquidez</h2>
-        <p>Explorá qué pasa con tu posición si cambia el precio de SOL.</p>
+        <h2>Liquidez en Orca</h2>
+        <p>Simulá un rango y prepará tu depósito en USDC.</p>
         <a href="#liquidez" className="secondary">
-          Abrir simulador
+          Ver el pool
         </a>
       </div>
     </article>
   )
 }
-export function Liquidity({ save, initial }: { save: (range: SavedRange) => void; initial: SavedRange | null }) {
+export function Liquidity({
+  save,
+  initial,
+  address,
+}: {
+  save: (range: SavedRange) => void
+  initial: SavedRange | null
+  address?: string
+}) {
   const [manual, setManual] = useState(!!initial)
   const [manualPrice, setManualPrice] = useState(initial ? String(initial.entry) : '100')
   const [amount, setAmount] = useState(String(initial?.budget ?? 1000))
   const [move, setMove] = useState(initial?.move ?? -10)
   const [advanced, setAdvanced] = useState(false)
-  const [stored, setStored] = useState(false)
-  const pool = useQuery({
-    queryKey: ['orca-current'],
-    queryFn: whirlpool,
-    retry: false,
-    staleTime: 120000,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    enabled: !manual,
-  })
-  const market = !pool.isStale && !pool.isError && !pool.isFetching ? pool.data : undefined
+  const [savedKey, setSavedKey] = useState('')
+  const setStored = (state: boolean) => setSavedKey(state ? saveKey : '')
+  const [choice, setChoice] = useState<RangeChoice>(initial ? 'custom' : 'standard')
+  const [floor, setFloor] = useState(initial ? initial.lower.toFixed(6) : '')
+  const [ceiling, setCeiling] = useState(initial ? initial.upper.toFixed(6) : '')
+  const [edited, setEdited] = useState(false)
+  const [review, setReview] = useState<DepositPlan | null>(null)
+  const { pool, market } = useOrca(!manual)
   const budget = previewBudget(amount)
   const price = manual ? scenarioPrice(manualPrice) : market?.price
-  const useSaved = initial && manual && price === initial.entry
-  const bounds = price
-    ? useSaved
-      ? initial
-      : manual
-        ? { lower: price * 0.8, upper: price * 1.25 }
-        : pilotRange(market!)
-    : null
+  const useSaved = !!initial && manual && price === initial.entry && !edited
+  const desired =
+    price && (useSaved ? { lower: initial.lower, upper: initial.upper } : selectedRange(price, choice, floor, ceiling))
+  const bounds =
+    desired && price
+      ? manual
+        ? desired.lower > 0 && desired.lower < price && desired.upper > price
+          ? desired
+          : null
+        : market && alignedRange(market, desired)
+      : null
   const at = (price ?? 0) * (1 + move / 100)
   const sim = bounds && budget && price ? previewLiquidity(budget, price, bounds, at) : undefined
+  const saveKey = [price, budget, bounds?.lower, bounds?.upper, move, manual].join(':')
+  const stored = savedKey === saveKey
   const share = sim ? (sim.position.sol * at) / sim.position.value : 0
+  function selectBand(next: RangeChoice) {
+    if (next === 'custom' && price && !floor && !ceiling) {
+      setFloor((price * 0.8).toFixed(6))
+      setCeiling((price * 1.25).toFixed(6))
+    }
+    setChoice(next)
+    setEdited(true)
+    setStored(false)
+  }
+  function prepare() {
+    const next = market && desired && planDeposit(market, amount, desired)
+    if (next) setReview(next)
+    else void pool.refetch()
+  }
   return (
     <div className="grid liquidity-page">
       <article className="panel setup">
-        <div className="row">
+        <div className="row pool-heading">
           <div className="pair">
             <Coin asset={sol} />
             <Coin asset={usdc} />
           </div>
           <h2>SOL / USDC</h2>
-          <span className="muted">Orca</span>
+          <span className="muted">Orca · 0,04 %</span>
         </div>
         <div className="segments full">
           <button
@@ -80,7 +113,7 @@ export function Liquidity({ save, initial }: { save: (range: SavedRange) => void
             onClick={() => {
               setManual(false)
               setStored(false)
-              void pool.refetch()
+              if (!manual) void pool.refetch()
             }}
           >
             Precio de Orca
@@ -106,22 +139,28 @@ export function Liquidity({ save, initial }: { save: (range: SavedRange) => void
                 setStored(false)
               }}
             />
-            {!bounds && <small className="warning">Ingresá un precio entre 0,01 y 9.999.999 USDC.</small>}
+            {!price && <small className="warning">Ingresá un precio entre 0,01 y 9.999.999 USDC.</small>}
           </label>
         ) : (
-          <div className="row space">
+          <div className="row space live-price">
             {market ? (
               <div>
                 <b>1 SOL ≈ {format(market.price, 4)} USDC</b>
-                <small>Leído a las {time(market.ts)} · Vigencia de 2 min</small>
+                <small>
+                  <i />
+                  {pool.isFetching
+                    ? 'Actualizando…'
+                    : 'Leído a las ' + new Date(market.ts).toLocaleTimeString('es-AR', { hourCycle: 'h23' })}{' '}
+                  · Cada 30 s
+                </small>
               </div>
             ) : (
               <p className={pool.isFetching ? '' : 'warning'}>
                 {pool.isFetching
                   ? 'Consultando Solana…'
-                  : pool.isError
-                    ? 'Orca no respondió. Reintentá o usá un precio manual.'
-                    : 'El precio venció. Actualizalo para simular.'}
+                  : pool.isError || pool.isPaused
+                    ? 'No pudimos validar el pool de Orca. Reintentá o simulá con precio manual.'
+                    : 'El precio venció. Actualizalo para continuar.'}
               </p>
             )}
             <button
@@ -151,26 +190,92 @@ export function Liquidity({ save, initial }: { save: (range: SavedRange) => void
         {!budget && (
           <small className="warning">Usá al menos 1 USDC, sin separadores de miles y con hasta 6 decimales.</small>
         )}
+        <div className="band-control">
+          <span>Rango de precios</span>
+          <div className="segments full">
+            {(
+              [
+                ['standard', '−20 / +25 %'],
+                ['narrow', '±5 %'],
+                ['custom', 'Personalizado'],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} aria-pressed={choice === id} onClick={() => selectBand(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {choice === 'custom' && (
+            <div className="band-inputs">
+              <label className="field">
+                Mínimo en USDC
+                <input
+                  inputMode="decimal"
+                  value={floor}
+                  onChange={(e) => {
+                    setFloor(e.target.value)
+                    setEdited(true)
+                    setStored(false)
+                  }}
+                />
+              </label>
+              <label className="field">
+                Máximo en USDC
+                <input
+                  inputMode="decimal"
+                  value={ceiling}
+                  onChange={(e) => {
+                    setCeiling(e.target.value)
+                    setEdited(true)
+                    setStored(false)
+                  }}
+                />
+              </label>
+            </div>
+          )}
+          {price && !bounds && (
+            <small className="warning" role="alert">
+              Usá hasta 6 decimales y dejá el precio inicial entre los límites. Este flujo prepara depósitos con ambos
+              activos.
+            </small>
+          )}
+        </div>
         {bounds && sim && price && budget && (
           <>
             <div className="detail-group">
               <div className="row space">
-                <span>Rango inicial</span>
+                <span>{manual ? 'Rango inicial' : 'Rango ajustado a Orca'}</span>
                 <b>
-                  {format(bounds.lower, 3)} – {format(bounds.upper, 3)}
+                  {format(bounds.lower, 6)} – {format(bounds.upper, 6)}
                 </b>
               </div>
               <div className="row space">
-                <span>Convertís en SOL</span>
-                <b>{format(sim.initial.sol * price)} USDC</b>
+                <span>Conversión estimada a SOL</span>
+                <b>{format(sim.initial.sol * price, 2)} USDC</b>
               </div>
               <div className="row space">
                 <span>Composición inicial</span>
                 <b>
-                  {format(sim.initial.sol, 5)} SOL + {format(sim.initial.usdc)} USDC
+                  {format(sim.initial.sol, 6)} SOL + {format(sim.initial.usdc)} USDC
                 </b>
               </div>
             </div>
+            {!manual &&
+              market &&
+              desired &&
+              (planDeposit(market, amount, desired) ? (
+                <div className="review-cta">
+                  <button className="primary" disabled={pool.isFetching} onClick={prepare}>
+                    Preparar depósito
+                  </button>
+                  <small>Consultamos a Jupiter por la parte a convertir. El depósito se confirma en Orca.</small>
+                </div>
+              ) : (
+                <small className="warning">No se puede estimar la conversión con este monto y rango.</small>
+              ))}
+            {manual && (
+              <small>Solo simulación. Elegí «Precio de Orca» para preparar un depósito con datos actuales.</small>
+            )}
             <button
               className="secondary"
               disabled={stored}
@@ -189,15 +294,16 @@ export function Liquidity({ save, initial }: { save: (range: SavedRange) => void
             >
               {stored ? 'Guardada en Mi cartera' : 'Guardar simulación'}
             </button>
-            {stored && (
+            {savedKey && (
               <a className="link" href="#cartera">
-                Ver mi cartera
+                Ver la última simulación guardada
               </a>
             )}
           </>
         )}
-        <small>No se depositan fondos. Se excluyen comisiones, incentivos, deslizamiento y costos de red.</small>
+        <small>Las simulaciones excluyen comisiones, incentivos, deslizamiento y costos de red.</small>
       </article>
+      {review && <DepositReview plan={review} latest={market} address={address} close={() => setReview(null)} />}
       <article className="panel scenario">
         <div className="row space">
           <h2>¿Y si cambia el precio?</h2>
@@ -255,7 +361,7 @@ export function Liquidity({ save, initial }: { save: (range: SavedRange) => void
             </p>
             <div className="detail-group">
               <div className="row space">
-                <span>Valor en la pool</span>
+                <span>Valor en el pool</span>
                 <strong>{format(sim.position.value)} USDC</strong>
               </div>
               <div className="row space">
@@ -270,9 +376,8 @@ export function Liquidity({ save, initial }: { save: (range: SavedRange) => void
             {advanced && (
               <div className="technical">
                 <p>
-                  Pérdida impermanente de {format(Math.max(0, 100 * (1 - sim.position.value / sim.hold)), 2, 2)} %. El
-                  rango de ejemplo va de −20 % a +25 %{' '}
-                  {manual ? 'al precio indicado.' : 'ajustado a los ticks de Orca.'}
+                  Pérdida impermanente de {format(Math.max(0, 100 * (1 - sim.position.value / sim.hold)), 2, 2)} %.{' '}
+                  {manual ? 'El precio es de simulación.' : 'Los límites se ajustan a los ticks del pool.'}
                 </p>
                 {!manual && market && (
                   <small>
