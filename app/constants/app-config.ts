@@ -1,4 +1,4 @@
-import { SolanaCluster } from '@wallet-ui/react-native-web3js'
+import type { SolanaCluster } from '@wallet-ui/react-native-web3js'
 
 export class AppConfig {
   static name = 'LIQENTO'

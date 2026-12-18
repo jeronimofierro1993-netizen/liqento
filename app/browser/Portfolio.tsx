@@ -1,161 +1,114 @@
-import { useEffect, useState } from 'react'
-import {
-  getWallets,
-  type StandardConnectFeature,
-  type StandardDisconnectFeature,
-  type StandardEventsFeature,
-  type Wallet,
-} from '@wallet-standard/core'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Asset, balances, date, format, money, publicAddress, short, sol, usdc } from './data'
+import { Asset, balances, date, format, money, short, sol, usdc } from './data'
+import { publicAddress, rpcHost } from './read-only'
 import { Coin, Icon, Modal } from './ui'
 import type { SavedRange } from './rules'
 
-type Extension = Wallet & {
-  features: StandardConnectFeature & Partial<StandardEventsFeature & StandardDisconnectFeature>
-}
-export type Session = { address: string; wallet?: Extension }
-type SetSession = (next: Session | null) => void
+export type View = { kind: 'example' } | { kind: 'address'; address: string }
+const example: Record<string, number> = { SOL: 1.5, USDC: 250 }
+const invalid =
+  'Pegá una dirección pública de Solana completa. No uses direcciones 0x, claves ni frases de recuperación.'
 
-export function useWallet() {
-  const [session, setSession] = useState<Session | null>(null)
-  const wallet = session?.wallet
-  useEffect(
-    () =>
-      wallet?.features['standard:events']?.on('change', ({ accounts }) => {
-        if (accounts && !accounts.some((a) => a.address === session?.address)) setSession(null)
-      }),
-    [wallet, session?.address],
-  )
-  return { session, setSession }
-}
-
-export function Connect({
-  session,
+export function WatchDialog({
+  view,
   update,
   close,
 }: {
-  session: Session | null
-  update: SetSession
+  view: View | null
+  update: (next: View | null) => void
   close: () => void
 }) {
   const [address, setAddress] = useState('')
   const [error, setError] = useState('')
-  const [connecting, setConnecting] = useState(false)
-  const [extensions, setExtensions] = useState<Extension[]>([])
-  useEffect(() => {
-    const provider = getWallets()
-    const scan = () =>
-      setExtensions(
-        provider
-          .get()
-          .filter((w): w is Extension => w.chains.includes('solana:mainnet') && !!w.features['standard:connect']),
-      )
-    scan()
-    const a = provider.on('register', scan)
-    const b = provider.on('unregister', scan)
-    return () => {
-      a()
-      b()
-    }
-  }, [])
-  function open(next: Session) {
+  function open(next: View | null) {
     update(next)
     close()
-    location.hash = 'cartera'
+    if (next) location.hash = 'cartera'
   }
-  async function login(wallet: Extension) {
-    setConnecting(true)
-    setError('')
-    try {
-      const { accounts } = await wallet.features['standard:connect'].connect()
-      const account = accounts.find((a) => a.chains.includes('solana:mainnet') && publicAddress(a.address))
-      if (!account) throw Error()
-      open({ address: account.address, wallet })
-    } catch {
-      setError('No pudimos conectar la extensión. Reintentá o consultá la dirección pública.')
-    } finally {
-      setConnecting(false)
-    }
+  function invalidInput() {
+    setAddress('')
+    setError(invalid)
   }
   return (
-    <Modal title={session ? 'Tu billetera' : 'Conectar billetera'} close={close}>
-      {session ? (
+    <Modal title={view ? 'Consulta actual' : 'Consultar saldos'} close={close}>
+      {view ? (
         <>
           <div className="quote-box">
-            <span>{session.wallet?.name ?? 'Solo lectura'}</span>
-            <code>{session.address}</code>
+            {view.kind === 'address' ? (
+              <>
+                <span>Solana · Solo lectura</span>
+                <code>{view.address}</code>
+              </>
+            ) : (
+              <span>Ejemplo con saldos ficticios</span>
+            )}
           </div>
-          <a
-            className="secondary"
-            target="_blank"
-            rel="noreferrer"
-            href={'https://solscan.io/account/' + session.address}
-          >
-            Consultar en Solscan
-          </a>
-          <button
-            className="primary"
-            onClick={() => {
-              update(null)
-              close()
-              void session.wallet?.features['standard:disconnect']?.disconnect().catch(() => {})
-            }}
-          >
-            Desconectar
+          <button className="primary" onClick={() => open(null)}>
+            {view.kind === 'address' ? 'Quitar dirección' : 'Cerrar ejemplo'}
           </button>
         </>
       ) : (
         <>
-          <p>Solo lectura en Solana. No pedimos firmas ni guardamos tu dirección al cerrar la página.</p>
-          {extensions.length ? (
-            <div className="options">
-              {extensions.map((wallet, i) => (
-                <button className="pick" disabled={connecting} key={wallet.name + i} onClick={() => void login(wallet)}>
-                  <Icon name="wallet" />
-                  {wallet.name}
-                </button>
-              ))}
+          <div className="read-note">
+            <Icon name="shield" size={21} />
+            <div>
+              <b>Solo lectura</b>
+              <p>Sin conectar tu billetera ni firmar. Si ves una alerta de seguridad, cancelá la operación.</p>
             </div>
-          ) : (
-            <small>
-              No detectamos una extensión compatible. También podés consultar una cartera sin instalar nada.
-            </small>
-          )}
+          </div>
           <form
             className="watch"
-            onSubmit={(e) => {
-              e.preventDefault()
+            onSubmit={(event) => {
+              event.preventDefault()
               const valid = publicAddress(address)
-              if (valid) open({ address: valid })
-              else setError('Revisá la dirección pública de Solana.')
+              if (valid) open({ kind: 'address', address: valid })
+              else invalidInput()
             }}
           >
             <label className="field">
               Dirección pública de Solana
               <input
                 autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
                 spellCheck={false}
+                aria-invalid={!!error}
+                aria-describedby="address-help"
                 placeholder="Pegá solo la dirección pública"
                 value={address}
-                onChange={(e) => {
-                  setAddress(e.target.value)
+                onPaste={(event) => {
+                  event.preventDefault()
+                  const valid = publicAddress(event.clipboardData.getData('text/plain'))
+                  if (!valid) return invalidInput()
+                  setAddress(valid)
+                  setError('')
+                }}
+                onDrop={(event) => event.preventDefault()}
+                onChange={(event) => {
+                  const input = event.target.value
+                  if (!/^[1-9A-HJ-NP-Za-km-z]{0,44}$/.test(input)) return invalidInput()
+                  setAddress(input)
                   setError('')
                 }}
               />
             </label>
-            <small>
-              Nunca ingreses tu frase de recuperación ni tu clave privada. La consulta se envía al nodo RPC de Solana.
+            <small id="address-help">
+              Nunca pegues claves privadas ni frases de recuperación. Al consultar, el nodo {rpcHost} recibe la
+              dirección. LIQENTO la olvida al quitarla o recargar la página.
             </small>
             {error && (
               <span className="warning" role="alert">
                 {error}
               </span>
             )}
-            <button className="primary" disabled={!address.trim() || connecting}>
-              Consultar cartera
+            <button className="primary" disabled={!address}>
+              Ver saldos
             </button>
           </form>
+          <button className="link" onClick={() => open({ kind: 'example' })}>
+            Ver un ejemplo sin dirección
+          </button>
         </>
       )}
     </Modal>
@@ -163,32 +116,35 @@ export function Connect({
 }
 
 export function Portfolio({
-  session,
-  connect,
+  view,
+  showDialog,
   assets,
   saved,
   remove,
   reopen,
   trade,
 }: {
-  session: Session | null
-  connect: () => void
+  view: View | null
+  showDialog: () => void
   assets: Asset[]
   saved: SavedRange[]
   remove: (ts: number) => void
   reopen: (s: SavedRange) => void
   trade: (a: Asset) => void
 }) {
-  const address = session?.address
+  const address = view?.kind === 'address' ? view.address : undefined
+  const demo = view?.kind === 'example'
   const holdings = useQuery({
     queryKey: ['balances', address],
-    queryFn: () => balances(address!),
+    queryFn: ({ signal }) => balances(address!, signal),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     enabled: !!address,
     retry: false,
     gcTime: 0,
     staleTime: 30000,
   })
-  const amounts = holdings.data ?? {}
+  const amounts = demo ? example : (holdings.data ?? {})
   const list = assets.filter((a) => amounts[a.symbol] > 0)
   const total = list.reduce((sum, a) => sum + amounts[a.symbol] * a.price, 0)
   const current = assets.find((a) => a.id === sol.id)!
@@ -198,42 +154,42 @@ export function Portfolio({
     <div className="grid portfolio">
       <article className="panel holdings">
         <div className="row space">
-          <h2>Mis activos</h2>
+          <h2>{demo ? 'Cartera de ejemplo' : 'Mis activos'}</h2>
           {address && (
             <button className="iconbtn" aria-label="Actualizar saldos" onClick={() => void holdings.refetch()}>
               <Icon name="refresh" />
             </button>
           )}
         </div>
-        {!address ? (
+        {!view ? (
           <div className="empty">
             <div className="big-icon">
               <Icon name="wallet" size={32} />
             </div>
             <h2>Consultá tus saldos</h2>
             <p>
-              Conectá una extensión o pegá una dirección pública de Solana para ver los activos compatibles y su valor
-              en dólares.
+              Usá tu dirección pública de Solana para ver tus activos en dólares. No hace falta conectar una billetera.
             </p>
-            <button className="primary" onClick={connect}>
-              Conectar billetera
+            <button className="primary" onClick={showDialog}>
+              Consultar saldos
             </button>
           </div>
         ) : (
           <>
-            <button className="link" onClick={connect}>
-              {short(address)} · Solo lectura
+            <button className="link" onClick={showDialog}>
+              {address ? short(address) + ' · Solo lectura' : 'Saldos ficticios · Ver opciones'}
             </button>
-            {holdings.isLoading ? (
+            {address && holdings.isLoading ? (
               <p>Consultando Solana…</p>
-            ) : holdings.isError ? (
+            ) : address && holdings.isError ? (
               <p className="warning">No se pudieron leer los saldos. Reintentá con el botón de actualización.</p>
             ) : (
               <>
                 <strong className="price">{money(total)}</strong>
                 <small>
-                  Valor estimado de los activos compatibles. Solo SOL y cuentas asociadas estándar de USDC, USDT y
-                  xStocks del catálogo.
+                  {demo
+                    ? 'Ejemplo con 1,5 SOL y 250 USDC ficticios a precios de referencia.'
+                    : 'Estimación de SOL y cuentas asociadas estándar de USDC, USDT y xStocks del catálogo.'}
                 </small>
                 {list.map((a) => (
                   <button key={a.id} className="pick" onClick={() => trade(a)}>
@@ -250,9 +206,11 @@ export function Portfolio({
                 {list.length === 0 && <p>No encontramos saldos de los activos compatibles.</p>}
               </>
             )}
-            <a href={'https://solscan.io/account/' + address} target="_blank" rel="noreferrer" className="secondary">
-              Ver actividad en Solscan
-            </a>
+            {address && (
+              <a href={'https://solscan.io/account/' + address} target="_blank" rel="noreferrer" className="secondary">
+                Ver actividad en Solscan
+              </a>
+            )}
           </>
         )}
       </article>

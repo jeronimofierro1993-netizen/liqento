@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getQuote, routeLabel } from '../lib/jupiter'
+import { getQuote, routeLabel } from '../lib/jupiter-quote'
+import { AppConfig } from '../constants/app-config'
 import { toBaseUnits, fromBaseUnits } from '../lib/tokens'
 import { Asset, format, money, isStock, usdc, sol, recent } from './data'
 import { Coin, Icon, Modal, PickAsset } from './ui'
@@ -14,9 +15,13 @@ function Review({ from, to, amount, close }: { from: Asset; to: Asset; amount: s
         result.inputMint !== from.mint ||
         result.outputMint !== to.mint ||
         result.inAmount !== amount ||
-        !/^\d+$/.test(result.outAmount) ||
-        !/^\d+$/.test(result.otherAmountThreshold) ||
-        !result.routePlan?.length
+        result.slippageBps !== AppConfig.slippageBps ||
+        !/^[1-9]\d{0,19}$/.test(result.outAmount) ||
+        !/^[1-9]\d{0,19}$/.test(result.otherAmountThreshold) ||
+        BigInt(result.otherAmountThreshold) > BigInt(result.outAmount) ||
+        !Array.isArray(result.routePlan) ||
+        !result.routePlan.length ||
+        !result.routePlan.every((step) => typeof step?.swapInfo?.label === 'string')
       )
         throw Error('Cotización no válida')
       return result
@@ -76,18 +81,22 @@ function Review({ from, to, amount, close }: { from: Asset; to: Asset; amount: s
           emisor.
         </p>
       )}
-      <p>
-        En Jupiter, verificá el par, ingresá el monto y revisá el precio final antes de firmar. El intercambio no genera
-        comisiones de liquidez.
-      </p>
-      <a
-        href={'https://jup.ag/swap/' + from.mint + '-' + to.mint}
-        rel="noopener noreferrer"
-        target="_blank"
-        className="primary"
-      >
-        Abrir Jupiter
-      </a>
+      {value && !quote.isFetching && !quote.isStale && !quote.isError && (
+        <>
+          <p>
+            Vas a salir a jup.ag. Ahí tenés que volver a ingresar el monto y revisar el par y el precio. Si aparece una
+            alerta de seguridad, cancelá.
+          </p>
+          <a
+            href={'https://jup.ag/swap/' + from.mint + '-' + to.mint}
+            rel="noopener noreferrer"
+            target="_blank"
+            className="primary"
+          >
+            Abrir Jupiter
+          </a>
+        </>
+      )}
     </Modal>
   )
 }

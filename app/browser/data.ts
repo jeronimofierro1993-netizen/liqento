@@ -1,5 +1,6 @@
 import { readBatches } from './rules'
-import { Connection, PublicKey } from '@solana/web3.js'
+import { publicAddress, readOnlyConnection } from './read-only'
+import { PublicKey } from '@solana/web3.js'
 import { AppConfig } from '../constants/app-config'
 import { readWhirlpool, SOL_USDC_WHIRLPOOL } from '../lib/orca-pool'
 import { SOL, USDC, USDT } from '../lib/tokens'
@@ -48,7 +49,12 @@ async function json<T>(url: string): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 8500)
   try {
-    const response = await fetch(url, { signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+    const response = await fetch(url, {
+      signal: controller.signal,
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+    })
     if (!response.ok) throw Error('Servicio no disponible')
     return (await response.json()) as T
   } finally {
@@ -96,19 +102,8 @@ export function referenceHistory(asset: Asset, days: number): Point[] {
   return values.map((n, i) => [asset.ts - (values.length - i) * 3600000, n])
 }
 
-export const connection = new Connection(process.env.EXPO_PUBLIC_RPC_URL || 'https://solana-rpc.publicnode.com', {
-  commitment: 'confirmed',
-  disableRetryOnRateLimit: true,
-  fetch: (input, init) => {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 10000)
-    return fetch(input, { ...init, signal: controller.signal, referrerPolicy: 'no-referrer' }).finally(() =>
-      clearTimeout(timeout),
-    )
-  },
-})
 export async function whirlpool() {
-  const market = await readWhirlpool(connection, SOL_USDC_WHIRLPOOL, SOL, USDC)
+  const market = await readWhirlpool(readOnlyConnection(), SOL_USDC_WHIRLPOOL, SOL, USDC)
   return { ...market, ts: Date.now() }
 }
 
@@ -116,17 +111,10 @@ const associated = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const spl = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 const token2022 = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
 
-export function publicAddress(value: string) {
-  try {
-    const address = new PublicKey(value.trim()).toBase58()
-    return address === value.trim() ? address : null
-  } catch {
-    return null
-  }
-}
-
 // Only standard associated accounts for the displayed catalog, plus native SOL. No full-wallet claim.
-export async function balances(address: string) {
+export async function balances(address: string, signal?: AbortSignal) {
+  if (publicAddress(address) !== address) throw Error('Dirección no válida')
+  const connection = readOnlyConnection(signal)
   const owner = new PublicKey(address)
   const tracked = catalog
     .filter((a) => a.mint && a.mint !== SOL.mint)

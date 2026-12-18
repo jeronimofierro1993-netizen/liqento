@@ -15,8 +15,9 @@
     "start": "expo start",
     "test:liquidity": "node --experimental-strip-types --test test/liquidity.test.mjs",
     "web": "expo start --web",
-    "build:web": "expo export --platform web --max-workers 2",
-    "test:web": "node --experimental-strip-types --test test/browser.test.mjs"
+    "build:web": "expo export --platform web --max-workers 2 && node scripts/protect-web.mjs",
+    "verify:domain": "node scripts/verify-domain.mjs",
+    "test:web": "node --experimental-strip-types --test test/browser.test.mjs test/read-only.test.mjs"
   },
   "displayName": "LIQENTO",
   "description": "Onchain finance, without the complexity.",

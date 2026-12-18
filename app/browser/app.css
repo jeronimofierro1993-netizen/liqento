@@ -741,6 +741,31 @@ nav a[aria-current]::after {
     5px 8px #29598e,
     5px 15px 24px #09091aab;
 }
+.read-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px;
+  background: #c7f4320a;
+  border: 1px solid #c7f43228;
+  border-radius: 14px;
+}
+.read-note svg,
+.read-note b {
+  color: var(--lime);
+}
+.read-note p {
+  font-size: 0.9375rem;
+  margin-top: 4px;
+}
+.watch small,
+.watch .warning {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.watch input[aria-invalid='true'] {
+  outline: 1px solid var(--down);
+}
 .safety {
   display: flex;
   gap: 13px;

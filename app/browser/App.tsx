@@ -7,7 +7,7 @@ import { Chart } from './Chart'
 import { Swap } from './Swap'
 import { Liquidity, PoolLink } from './Liquidity'
 import { validRange, type SavedRange } from './rules'
-import { Connect, Portfolio, useWallet } from './Portfolio'
+import { WatchDialog, Portfolio, type View } from './Portfolio'
 
 const pages = [
   { id: 'invertir', label: 'Invertir', icon: 'invest' },
@@ -45,8 +45,8 @@ function Desktop() {
   const [filter, setFilter] = useState('Acciones')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState('default')
-  const [dialog, setDialog] = useState<'connect' | 'pick' | null>(null)
-  const { session, setSession } = useWallet()
+  const [dialog, setDialog] = useState<'watch' | 'pick' | null>(null)
+  const [view, setView] = useState<View | null>(null)
   const [favorites, setFavorites, favError] = useSaved<string>('liqento-favorites', (v) => typeof v === 'string')
   const [ranges, setRanges, rangeError] = useSaved<SavedRange>('liqento-ranges-v1', validRange)
   const [selectedRange, setSelectedRange] = useState<SavedRange | null>(null)
@@ -116,9 +116,9 @@ function Desktop() {
               </a>
             ))}
           </nav>
-          <button className={'connect ' + (session ? 'connected' : '')} onClick={() => setDialog('connect')}>
+          <button className={'connect ' + (view ? 'connected' : '')} onClick={() => setDialog('watch')}>
             <Icon name="wallet" size={19} />
-            {session ? short(session.address) : 'Conectar billetera'}
+            {view ? (view.kind === 'address' ? short(view.address) : 'Ejemplo') : 'Consultar saldos'}
           </button>
         </div>
       </header>
@@ -190,8 +190,8 @@ function Desktop() {
               <div className="safety">
                 <Icon name="shield" size={22} />
                 <div>
-                  <b>Tu billetera, tu control</b>
-                  <p>Consultá tus saldos en modo lectura y confirmá los intercambios en Jupiter.</p>
+                  <b>Consulta de solo lectura</b>
+                  <p>Usá tu dirección pública de Solana. LIQENTO web no te pide conectar una billetera ni firmar.</p>
                 </div>
               </div>
             </div>
@@ -241,8 +241,8 @@ function Desktop() {
         {page.id === 'liquidez' && <Liquidity initial={selectedRange} save={(r) => setRanges([r, ...ranges])} />}
         {page.id === 'cartera' && (
           <Portfolio
-            session={session}
-            connect={() => setDialog('connect')}
+            view={view}
+            showDialog={() => setDialog('watch')}
             assets={assets}
             saved={ranges}
             remove={(ts) => setRanges(ranges.filter((s) => s.ts !== ts))}
@@ -271,7 +271,7 @@ function Desktop() {
           Solana Mainnet
         </span>
       </footer>
-      {dialog === 'connect' && <Connect close={() => setDialog(null)} session={session} update={setSession} />}
+      {dialog === 'watch' && <WatchDialog close={() => setDialog(null)} view={view} update={setView} />}
       {dialog === 'pick' && <PickAsset assets={assets} close={() => setDialog(null)} pick={focus} />}
     </div>
   )
